@@ -96,7 +96,7 @@ function processNightResults(roomId) {
 }
 
 function shouldEndVotingEarly(room) {
-  const aliveCount = room.players.filter(p => p.alive).length;
+  const aliveCount = room.players.filter(p => p.alive && !p.isAdmin).length;
   const remainingVotes = aliveCount - room.votedPlayers.length;
   if (remainingVotes === 0) return true;
 
@@ -112,30 +112,39 @@ function shouldEndVotingEarly(room) {
   return false;
 }
 
-function processDayVoting(roomId) {
+function processDayVoting(roomId, adminOverrideTargetId = null) {
   const room = rooms[roomId];
-  let maxVotes = 0;
-  let expelledId = null;
-  let tie = false;
-
-  for (const [targetId, votersArray] of Object.entries(room.votes.day)) {
-    if (votersArray.length > maxVotes) {
-      maxVotes = votersArray.length;
-      expelledId = targetId;
-      tie = false;
-    } else if (votersArray.length === maxVotes) {
-      tie = true;
-    }
-  }
-
-  if (expelledId && !tie) {
-    const expelled = room.players.find(p => p.id === expelledId);
+  
+  if (adminOverrideTargetId) {
+    const expelled = room.players.find(p => p.id === adminOverrideTargetId);
     if (expelled) {
       expelled.alive = false;
-      room.dayReport = `Горожане выгнали игрока ${expelled.username}.`;
+      room.dayReport = `Ведущий принудительно выгнал игрока ${expelled.username}.`;
     }
   } else {
-    room.dayReport = "Голоса разделились равным счетом. Никто не покинул город.";
+    let maxVotes = 0;
+    let expelledId = null;
+    let tie = false;
+
+    for (const [targetId, votersArray] of Object.entries(room.votes.day)) {
+      if (votersArray.length > maxVotes) {
+        maxVotes = votersArray.length;
+        expelledId = targetId;
+        tie = false;
+      } else if (votersArray.length === maxVotes) {
+        tie = true;
+      }
+    }
+
+    if (expelledId && !tie) {
+      const expelled = room.players.find(p => p.id === expelledId);
+      if (expelled) {
+        expelled.alive = false;
+        room.dayReport = `Горожане выгнали игрока ${expelled.username}.`;
+      }
+    } else {
+      room.dayReport = "Голоса разделились равным счетом. Никто не покинул город.";
+    }
   }
 
   room.phase = 'night';
@@ -350,6 +359,16 @@ io.on('connection', (socket) => {
     } else {
       broadcastGameState(roomId);
     }
+  });
+
+  // НОВОЕ: Обработчик принудительного кика на голосовании Ведущим
+  socket.on('adminOverrideVote', ({ roomId, targetId }) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'voting') return;
+    const caller = room.players.find(p => p.id === socket.id);
+    if (!caller || !caller.isAdmin) return;
+
+    processDayVoting(roomId, targetId);
   });
 
   socket.on('adminForceEnd', (roomId) => {
